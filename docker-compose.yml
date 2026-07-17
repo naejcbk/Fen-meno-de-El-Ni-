@@ -1,0 +1,91 @@
+networks:
+  elnino_network:
+    driver: bridge
+
+services:
+  # --- EL MAPA Y BASE DE DATOS (POSTGIS) ---
+  postgis:
+    image: postgis/postgis:15-3.3
+    container_name: gye_postgis
+    environment:
+      - POSTGRES_USER=admin_elnino
+      - POSTGRES_PASSWORD=ecuador2026
+      - POSTGRES_DB=elnino_db
+    ports:
+      - "5433:5432"
+    volumes:
+      - ./postgres_data:/var/lib/postgresql/data
+    networks:
+      - elnino_network
+
+  # --- EL RECEPCIONISTA OFICIAL (CONFLUENT KAFKA - DOBLE CANAL) ---
+  kafka:
+    image: confluentinc/cp-kafka:7.4.0
+    container_name: gye_kafka
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: 'broker,controller'
+      KAFKA_CONTROLLER_QUORUM_VOTERS: '1@localhost:9093'
+      KAFKA_LISTENERS: 'INTERNAL://0.0.0.0:29092,EXTERNAL://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093'
+      KAFKA_ADVERTISED_LISTENERS: 'INTERNAL://kafka:29092,EXTERNAL://localhost:9092'
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT'
+      KAFKA_INTER_BROKER_LISTENER_NAME: 'INTERNAL'
+      KAFKA_CONTROLLER_LISTENER_NAMES: 'CONTROLLER'
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      CLUSTER_ID: 'MkU3OEVBNTcwNTJENDM2Qk'
+    networks:
+      - elnino_network
+
+  # --- EL SÓTANO DE ARCHIVOS - JEFE (HADOOP NAMENODE) ---
+  namenode:
+    image: bde2020/hadoop-namenode:2.0.0-hadoop3.2.1-java8
+    container_name: gye_namenode
+    environment:
+      - CLUSTER_NAME=elnino_bigdata
+    env_file:
+      - ./hadoop.env
+    ports:
+      - "9870:9870"
+      - "9000:9000"
+    volumes:
+      - ./hdfs_data/namenode:/hadoop/dfs/name
+    networks:
+      - elnino_network
+
+  # --- EL SÓTANO DE ARCHIVOS - AYUDANTE (HADOOP DATANODE) ---
+  datanode:
+    image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
+    container_name: gye_datanode
+    environment:
+      - CLUSTER_NAME=elnino_bigdata
+    env_file:
+      - ./hadoop.env
+    volumes:
+      - ./hdfs_data/datanode:/hadoop/dfs/data
+    depends_on:
+      - namenode
+    networks:
+      - elnino_network
+
+  # --- LOS GENIOS CALCULADORES - JEFE (SPARK MASTER) ---
+  spark-master:
+    image: apache/spark:3.5.0
+    container_name: gye_spark_master
+    ports:
+      - "8080:8080"
+      - "7077:7077"
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master
+    networks:
+      - elnino_network
+
+  # --- LOS GENIOS CALCULADORES - AYUDANTE (SPARK WORKER) ---
+  spark-worker:
+    image: apache/spark:3.5.0
+    container_name: gye_spark_worker
+    depends_on:
+      - spark-master
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077
+    networks:
+      - elnino_network
